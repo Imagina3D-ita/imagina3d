@@ -236,6 +236,20 @@
         <h2>Fila de produção</h2>
         <p class="mini">Orçamentos convertidos ou vendidos entram aqui sozinhos. O nº 1 é a peça da vez. Ao clicar em Finalizado, o pedido sai da lista e o próximo vira a peça da vez. Você também pode trocar o número de qualquer pedido.</p>
       </div>
+      <div class="card">
+        <h2>Lançar peça sem cadastro</h2>
+        <p class="mini">Use para peças que você não cadastrou. Preencha o que souber; o filamento você escolhe ao finalizar.</p>
+        <div class="grid">
+          <label>Nome da peça<input id="av-nome" placeholder="Ex: Chaveiro personalizado"></label>
+          <label>Cliente (opcional)<input id="av-cliente" placeholder="Deixe em branco para produção de estoque"></label>
+          <label>Quantidade<input id="av-qtd" inputmode="numeric" value="1"></label>
+          <label>Valor unitário (R$)<input id="av-preco" inputmode="decimal" placeholder="0,00"></label>
+          <label>Tempo por peça (horas)<input id="av-horas" inputmode="decimal" placeholder="Ex: 1"></label>
+          <label>Tempo por peça (minutos)<input id="av-min" inputmode="decimal" placeholder="Ex: 30"></label>
+          <label>Gramas por peça (se souber)<input id="av-gramas" inputmode="decimal" placeholder="Ex: 20"></label>
+        </div>
+        <button id="av-salvar" class="verde">Adicionar à fila</button>
+      </div>
       <div id="alerta-filamento"></div>
       <div id="p-fila"></div>
       <div class="card">
@@ -370,6 +384,7 @@
     <p id="mf-info" class="mini"></p>
     <label>Filamento usado<select id="mf-fil"></select></label>
     <label>Gramas usadas<input id="mf-g" inputmode="decimal"></label>
+    <label>Custo do material (R$, para filamento genérico)<input id="mf-custo" inputmode="decimal" placeholder="deixe em branco para estimar"></label>
     <button id="mf-ok" class="verde">Finalizar</button>
     <button id="mf-cancel" class="sec">Cancelar</button>
   </div>
@@ -1264,6 +1279,28 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       </div>`).join("") : '<p class="vazio">Nenhum.</p>';
   }
 
+  // ---------- PEÇA AVULSA (sem cadastro) ----------
+  function adicionarAvulsa() {
+    const nome = $("av-nome").value.trim();
+    if (!nome) { toast("Digite o nome da peça."); return; }
+    const qtd = Math.max(1, Math.floor(num($("av-qtd").value)) || 1);
+    const preco = round2(num($("av-preco").value));
+    const cliente = $("av-cliente").value.trim() || "Produção de estoque";
+    setDoc(doc(collection(db, "producao")), {
+      orcamentoId: null, cliente,
+      itens: [{ nome, qtd, preco }],
+      envio: "", dataDisp: "", status: "fila",
+      posicao: filaAtiva().length + 1, criadoEm: Date.now(),
+      avulso: true,
+      tempoHoras: num($("av-horas").value),
+      tempoMinutos: num($("av-min").value),
+      gramasPorPeca: num($("av-gramas").value)
+    }).catch(e => toast("Erro: " + e.message));
+    toast(`${qtd}x ${nome} adicionada à fila.`);
+    ["av-nome", "av-preco", "av-horas", "av-min", "av-gramas", "av-cliente"].forEach(id => $(id).value = "");
+    $("av-qtd").value = "1";
+  }
+
   // ---------- ENVIAR PEÇA DO CATÁLOGO PARA PRODUÇÃO ----------
   function enviarPecaParaProducao(nome, preco) {
     const q = window.prompt(`Quantas unidades de "${nome}"?`, "1");
@@ -1661,7 +1698,15 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       const qtd = num(i.qtd) || 1;
       unidades += qtd;
       const p = pecas.find(x => normalizar(x.nome) === normalizar(i.nome));
-      if (!p) return;
+      if (!p) {
+        if (item.avulso) {
+          const horasAv = num(item.tempoHoras) + num(item.tempoMinutos) / 60;
+          gramas += num(item.gramasPorPeca) * qtd;
+          energia += (PADROES.potenciaW / 1000) * horasAv * PADROES.valorKwh * qtd;
+          maquina += PADROES.horaMaquina * horasAv * qtd;
+        }
+        return;
+      }
       const fator = 1 + num(p.taxaFalha) / 100;
       const horas = num(p.tempoHoras) + num(p.tempoMinutos) / 60;
       gramas += num(p.pesoG) * fator * qtd;
@@ -1676,8 +1721,10 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   function pedirFinalizacao(item, calc) {
     return new Promise(resolve => {
       const ativos = filamentos.slice().sort((a, b) => nomeFilamento(a).localeCompare(nomeFilamento(b), "pt-BR"));
-      $("mf-fil").innerHTML = '<option value="">— não usar estoque —</option>' +
+      $("mf-fil").innerHTML = '<option value="__generico__">Filamento genérico (restos, sem medida)</option>' +
         ativos.map(f => `<option value="${f.id}">${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
+      $("mf-fil").value = "__generico__";
+      $("mf-custo").value = "";
       $("mf-g").value = paraCampo(Math.round(calc.gramas * 10) / 10);
       $("mf-info").innerHTML = `${esc(item.cliente)}: ${calc.unidades} unidade(s). Energia estimada: <b>${brl(calc.energia)}</b>.`;
       $("modal-final").classList.remove("hidden");
@@ -1688,7 +1735,11 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
         resolve(valor);
       };
       $("mf-cancel").onclick = () => fechar(null);
-      $("mf-ok").onclick = () => fechar({ filamentoId: $("mf-fil").value || null, gramas: num($("mf-g").value) });
+      $("mf-ok").onclick = () => {
+        const v = $("mf-fil").value;
+        const generico = v === "__generico__" || !v;
+        fechar({ filamentoId: generico ? null : v, generico, gramas: num($("mf-g").value), custoGenerico: num($("mf-custo").value) });
+      };
     });
   }
   async function finalizarItem(id, comPagamento = false) {
@@ -1698,10 +1749,10 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const escolha = await pedirFinalizacao(item, calc);
     if (!escolha) return;
     const f = filamentos.find(x => x.id === escolha.filamentoId);
-    const custoMaterial = f ? (num(f.custoKg) / 1000) * escolha.gramas : calc.custoMaterial;
+    const custoMaterial = f ? (num(f.custoKg) / 1000) * escolha.gramas : (escolha.custoGenerico > 0 ? escolha.custoGenerico : calc.custoMaterial);
     setDoc(doc(db, "producao", id), {
       status: "finalizado", finalizadoEm: Date.now(),
-      filamentoId: f ? f.id : null, filamentoNome: f ? nomeFilamento(f) : "",
+      filamentoId: f ? f.id : null, filamentoNome: f ? nomeFilamento(f) : (escolha.generico ? "Genérico (restos)" : ""),
       gramasUsadas: round2(escolha.gramas), energiaCusto: round2(calc.energia),
       custoMaterial: round2(custoMaterial), unidades: calc.unidades,
       maquinaCusto: round2(calc.maquina), maoCusto: round2(calc.mao), extrasCusto: round2(calc.extras)
@@ -1991,6 +2042,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const o = orcamentos.find(x => x.id === id);
     if (o) enviarParaFila(o);
   });
+  $("av-salvar").onclick = adicionarAvulsa;
   $("pg-ok").onclick = salvarPagamento;
   $("pg-cancel").onclick = fecharPagamento;
   $("e-salvar").onclick = salvarFilamento;
