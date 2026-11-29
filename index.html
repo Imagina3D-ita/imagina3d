@@ -264,7 +264,7 @@
       <div class="card">
         <h2 id="e-titulo">Cadastrar filamento</h2>
         <div class="grid">
-          <label>Marca<input id="e-marca" placeholder="Ex: Voolt3D, Elegoo"></label>
+          <label>Observação (ex: matte, silk, transparente)<input id="e-obs" placeholder="Ex: matte, silk, translúcido"></label>
           <label>Material<select id="e-material"></select></label>
           <label>Nome da cor<input id="e-corNome" placeholder="Ex: Branco Neve"></label>
           <label>Cor (para identificar)<input id="e-cor" type="color" value="#ffffff" style="height:44px"></label>
@@ -1594,11 +1594,35 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   }
 
   // ---------- ESTOQUE DE FILAMENTO ----------
+  const CORES = [
+    ["branco", "#ffffff"], ["preto", "#000000"], ["cinza", "#808080"], ["prata", "#c0c0c0"],
+    ["vermelho", "#dc2626"], ["laranja", "#f97316"], ["amarelo", "#facc15"], ["verde", "#16a34a"],
+    ["verde musgo", "#4d7c0f"], ["verde limao", "#84cc16"], ["azul", "#2563eb"], ["azul claro", "#7dd3fc"],
+    ["azul marinho", "#1e3a8a"], ["roxo", "#7e22ce"], ["lilas", "#c4b5fd"], ["rosa", "#ec4899"],
+    ["marrom", "#78350f"], ["bege", "#d6c7a1"], ["creme", "#fef3c7"], ["dourado", "#d4a017"],
+    ["bronze", "#a16207"], ["ciano", "#06b6d4"], ["transparente", "#e5f7ff"], ["madeira", "#b45309"]
+  ].sort((a, b) => b[0].length - a[0].length);
+  function hexDoNome(nome) {
+    const n = normalizar(nome);
+    if (!n) return null;
+    const achou = CORES.find(([c]) => (" " + n + " ").includes(" " + normalizar(c) + " "));
+    return achou ? achou[1] : null;
+  }
+  function corMaisProxima(hex) {
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+    let melhor = null, menor = Infinity;
+    CORES.forEach(([nome, h]) => {
+      const cr = parseInt(h.slice(1, 3), 16), cg = parseInt(h.slice(3, 5), 16), cb = parseInt(h.slice(5, 7), 16);
+      const d = (cr - r) ** 2 + (cg - g) ** 2 + (cb - b) ** 2;
+      if (d < menor) { menor = d; melhor = nome; }
+    });
+    return melhor;
+  }
   const MATERIAIS = ["PLA", "PETG", "ABS", "ASA", "TPU", "Outro"];
   let editFilId = null;
   let dashPer = "30", dashDe = "", dashAte = "";
   function nomeFilamento(f) {
-    return `${f.marca || ""} ${f.material || ""} ${f.corNome || ""}`.replace(/\s+/g, " ").trim();
+    return `${f.material || ""} ${f.corNome || ""}`.replace(/\s+/g, " ").trim();
   }
   function limiteDe(f) {
     return f.limiteG === undefined || f.limiteG === null ? 150 : num(f.limiteG);
@@ -1609,14 +1633,14 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   function limparFormFil() {
     editFilId = null;
     $("e-titulo").textContent = "Cadastrar filamento";
-    ["e-marca", "e-corNome", "e-estoque", "e-custo", "e-limite", "e-peso"].forEach(id => $(id).value = "");
+    ["e-obs", "e-corNome", "e-estoque", "e-custo", "e-limite", "e-peso"].forEach(id => $(id).value = "");
     $("e-material").value = "PLA";
     $("e-cor").value = "#ffffff";
   }
   function editarFilamento(f) {
     editFilId = f.id;
     $("e-titulo").textContent = "Editando: " + nomeFilamento(f);
-    $("e-marca").value = f.marca || "";
+    $("e-obs").value = f.observacao || "";
     $("e-material").value = f.material || "PLA";
     $("e-corNome").value = f.corNome || "";
     $("e-cor").value = f.cor || "#ffffff";
@@ -1630,7 +1654,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const corNome = $("e-corNome").value.trim();
     if (!corNome) { toast("Digite o nome da cor."); return; }
     const dados = {
-      marca: $("e-marca").value.trim(),
+      observacao: $("e-obs").value.trim(),
       material: $("e-material").value,
       corNome,
       cor: $("e-cor").value,
@@ -1668,7 +1692,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
               <span style="width:34px;height:34px;border-radius:50%;background:${esc(f.cor || "#888888")};border:2px solid #374151;flex:0 0 34px"></span>
               <div style="flex:1">
                 <b>${esc(nomeFilamento(f))}</b>
-                <small>${rolo} g por rolo · ${brl(f.custoKg)} por kg</small>
+                <small>${rolo} g por rolo · ${brl(f.custoKg)} por kg${f.observacao ? " · " + esc(f.observacao) : ""}</small>
                 <div style="background:#111827;border-radius:6px;height:8px;margin:6px 0;overflow:hidden"><div style="height:8px;width:${pct}%;background:${alerta ? "#f87171" : "#34d399"}"></div></div>
                 <small>${num(f.estoqueG)} g em estoque (${pct}%) · aviso abaixo de ${limiteDe(f)} g</small>
               </div>
@@ -2045,6 +2069,14 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   $("av-salvar").onclick = adicionarAvulsa;
   $("pg-ok").onclick = salvarPagamento;
   $("pg-cancel").onclick = fecharPagamento;
+  $("e-corNome").addEventListener("input", () => {
+    const h = hexDoNome($("e-corNome").value);
+    if (h) $("e-cor").value = h;
+  });
+  $("e-cor").addEventListener("input", () => {
+    const n = corMaisProxima($("e-cor").value);
+    if (n) $("e-corNome").value = n;
+  });
   $("e-salvar").onclick = salvarFilamento;
   $("e-cancelar").onclick = limparFormFil;
   $("e-lista").addEventListener("click", e => {
