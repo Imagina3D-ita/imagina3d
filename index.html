@@ -1118,7 +1118,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   const ATIVOS = Object.keys(STATUS_PROD);
   function filaAtiva() {
     return producao
-      .filter(p => ATIVOS.includes(p.status))
+      .filter(p => p.status === "fila")
       .sort((a, b) => (a.posicao || 0) - (b.posicao || 0) || (a.criadoEm || 0) - (b.criadoEm || 0));
   }
   function renumerar(lista) {
@@ -1154,6 +1154,15 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       .catch(e => toast("Erro: " + e.message));
     renumerar(filaAtiva().filter(p => p.id !== id));
   }
+  function marcadorValor(final, catalogo) {
+    if (catalogo === null || catalogo === undefined) return '<span class="mini">sem valor no catálogo para comparar</span>';
+    const diff = round2(final - catalogo);
+    if (Math.abs(diff) < 0.005) return '<span class="badge b-convertido">Igual ao catálogo</span>';
+    const pct = catalogo ? Math.round(Math.abs(diff) / catalogo * 100) : 0;
+    return diff < 0
+      ? `<span class="badge b-cancelado">Desconto de ${brl(-diff)} (${pct}%)</span>`
+      : `<span class="badge" style="background:#854d0e;color:#fef08a">Acréscimo de ${brl(diff)} (${pct}%)</span>`;
+  }
   function totalProd(p) {
     if (p.valorCombinado !== undefined && p.valorCombinado !== null) return num(p.valorCombinado);
     const o = p.orcamentoId ? orcamentos.find(x => x.id === p.orcamentoId) : null;
@@ -1161,10 +1170,11 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     return round2((p.itens || []).reduce((s, i) => s + (num(i.qtd) || 1) * num(i.preco), 0));
   }
   function cardProducao(p, fila) {
+    const eFila = p.status === "fila";
     const idx = fila.findIndex(x => x.id === p.id);
-    const vez = idx === 0;
+    const vez = eFila && idx === 0;
     const botoes = [];
-    if (!vez && p.status !== "pagamento") botoes.push(`<button class="azul" data-vez="${p.id}">Virar a da vez</button>`);
+    if (eFila && !vez) botoes.push(`<button class="azul" data-vez="${p.id}">Virar a da vez</button>`);
     if (p.status === "fila") botoes.push(`<button class="verde" data-iniciar="${p.id}">Iniciar impressão</button>`);
     if (p.status === "imprimindo") botoes.push(`<button class="verde" data-pronto="${p.id}">Marcar pronto</button>`);
     if (p.status === "pronto") botoes.push(`<button class="azul" data-enviar-pag="${p.id}">Enviar p/ pagamento</button>`);
@@ -1172,10 +1182,14 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     let bloco = "";
     if (p.status === "pagamento") {
       const total = totalProd(p);
+      const cat = valorCatalogo(p.itens);
       const pago = num(p.pagoParcial);
       const formas = ["Pix", "Dinheiro", "Cartão", "Transferência", "Boleto", "Outro"];
       bloco = `
-        <div class="resumo" style="margin:8px 0">Total: <b>${brl(total)}</b> · Pago até agora: <b>${brl(pago)}</b> · Falta: <b>${brl(Math.max(0, total - pago))}</b></div>
+        <div class="resumo" style="margin:8px 0">
+          Valor final: <b>${brl(total)}</b> ${marcadorValor(total, cat)}<br>
+          Pago até agora: <b>${brl(pago)}</b> · Falta: <b>${brl(Math.max(0, total - pago))}</b>
+        </div>
         <div class="grid">
           <label style="margin:0">Valor já pago (R$)<input type="text" inputmode="decimal" data-pagparc-input="${p.id}" value="${paraCampo(pago)}"></label>
           <label style="margin:0">Forma de pagamento<select data-forma="${p.id}">${formas.map(f => `<option ${f === (p.formaPag || "Pix") ? "selected" : ""}>${f}</option>`).join("")}</select></label>
@@ -1188,7 +1202,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     return `
       <div class="card" style="${vez ? "border:2px solid #f97316" : ""};margin-bottom:10px">
         <div class="linha" style="gap:8px;flex-wrap:nowrap">
-          <input type="number" min="1" value="${idx + 1}" data-pos="${p.id}" style="width:70px;margin:0" title="Trocar a posição">
+          ${eFila ? `<input type="number" min="1" value="${idx + 1}" data-pos="${p.id}" style="width:70px;margin:0" title="Trocar a posição">` : ""}
           <div>
             <b>${esc(p.cliente)}</b>${vez ? ' <span class="badge b-convertido">DA VEZ</span>' : ""}
             <div class="mini">${esc(p.envio)}${p.dataDisp ? " · previsão " + esc(p.dataDisp) : ""}</div>
@@ -1235,7 +1249,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       vendaId = ref.id;
       setDoc(ref, {
         origem: orc ? "orcamento" : "producao", orcamentoId: p.orcamentoId || null,
-        cliente: p.cliente || "Cliente", itens, total, custoTotal,
+        cliente: p.cliente || "Cliente", itens, total, custoTotal, valorCatalogo: valorCatalogo(p.itens),
         data: hoje(), criadoEm: Date.now(), recebido: total, formaPag: forma,
         pagamentos: [{ valor: total, recebidoAte: total, forma, data: hoje() }]
       }).catch(e => toast("Erro no caixa: " + e.message));
@@ -1253,8 +1267,9 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   }
   function renderProducao() {
     const fila = filaAtiva();
+    const ativos = producao.filter(p => ATIVOS.includes(p.status)).sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
     const colunas = Object.keys(STATUS_PROD).map(st => {
-      const itens = fila.filter(p => p.status === st);
+      const itens = st === "fila" ? fila : ativos.filter(p => p.status === st);
       return `
         <div class="card">
           <div class="linha" style="justify-content:space-between">
@@ -1429,11 +1444,11 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
           <span class="badge">${badge}</span>
         </div>
         <div class="resumo" style="margin:8px 0">
-          Valor da peça no catálogo: <b>${cat === null ? "não cadastrada" : brl(cat)}</b>
+          Valor no catálogo: <b>${cat === null ? "não cadastrado" : brl(cat)}</b> ${marcadorValor(total, cat)}
           ${cat !== null ? `<button class="sec" data-usar-cat="${cat}" style="padding:4px 8px;font-size:12px;margin:0 0 0 8px">Usar este valor</button>` : ""}
         </div>
         <div class="grid">
-          <label style="margin:0">Valor combinado (R$)<input type="text" inputmode="decimal" data-val value="${paraCampo(total)}"></label>
+          <label style="margin:0">Valor final da venda (R$)<input type="text" inputmode="decimal" data-val value="${paraCampo(total)}"></label>
           <label style="margin:0">Já pago (R$)<input type="text" inputmode="decimal" data-pago value="${paraCampo(pago)}"></label>
           <label style="margin:0">Forma de pagamento<select data-forma-pend>${FORMAS.map(f => `<option ${f === forma ? "selected" : ""}>${f}</option>`).join("")}</select></label>
           <div class="mini" style="align-self:end">Falta receber: <b>${brl(falta)}</b></div>
@@ -1522,7 +1537,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     box.innerHTML = pagas.length ? pagas.map(v => {
       const ultimo = (v.pagamentos || []).slice(-1)[0];
       const nome = v.cliente || (v.itens || []).map(i => i.nome).join(", ") || v.pecaNome || "Venda";
-      return `<div class="item"><div><b>${esc(nome)}</b><small>${dataBR(v.data)} · ${esc(v.formaPag || (ultimo && ultimo.forma) || "")}</small></div><b class="entrada">${brl(v.total)}</b></div>`;
+      return `<div class="item"><div><b>${esc(nome)}</b><small>${dataBR(v.data)} · ${esc(v.formaPag || (ultimo && ultimo.forma) || "")}</small>${v.valorCatalogo !== undefined ? "<br>" + marcadorValor(num(v.total), v.valorCatalogo) : ""}</div><b class="entrada">${brl(v.total)}</b></div>`;
     }).join("") : '<p class="vazio">Nenhuma venda paga ainda.</p>';
   }
 
