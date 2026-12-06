@@ -1188,7 +1188,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       bloco = `
         <div class="resumo" style="margin:8px 0">
           Valor final: <b>${brl(total)}</b> ${marcadorValor(total, cat)}<br>
-          Pago até agora: <b>${brl(pago)}</b> · Falta: <b>${brl(Math.max(0, total - pago))}</b>
+          Pago até agora: <b>${brl(pago)}</b> · Falta: <b>${brl(Math.max(0, total - pago))}</b>${pago > total ? `<br><b class="entrada">Recebido ${brl(pago)}: ${brl(pago - total)} a mais</b>` : ""}
         </div>
         <div class="grid">
           <label style="margin:0">Valor já pago (R$)<input type="text" inputmode="decimal" data-pagparc-input="${p.id}" value="${paraCampo(pago)}"></label>
@@ -1222,20 +1222,20 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const total = p ? totalProd(p) : 0;
     let valor = num(input.value);
     if (valor < 0) valor = 0;
-    if (valor > total) { toast("O valor pago não pode ser maior que o total."); return; }
     setDoc(doc(db, "producao", id), { pagoParcial: round2(valor) }, { merge: true })
       .catch(e => toast("Erro: " + e.message));
     toast("Valor pago salvo. Ainda não foi para o caixa.");
   }
   function registrarVendaDaProducao(p, forma) {
     const total = totalProd(p);
+    const recebidoFinal = Math.max(total, num(p.pagoParcial));
     const orc = p.orcamentoId ? orcamentos.find(x => x.id === p.orcamentoId) : null;
     const existente = orc && orc.vendaId ? vendas.find(x => x.id === orc.vendaId) : null;
     let vendaId;
     if (existente) {
       const log = (existente.pagamentos || []).slice();
-      log.push({ valor: round2(total - recebidoDe(existente)), recebidoAte: total, forma, data: hoje() });
-      setDoc(doc(db, "vendas", existente.id), { recebido: total, formaPag: forma, pagamentos: log }, { merge: true })
+      log.push({ valor: round2(recebidoFinal - recebidoDe(existente)), recebidoAte: recebidoFinal, forma, data: hoje() });
+      setDoc(doc(db, "vendas", existente.id), { recebido: recebidoFinal, formaPag: forma, pagamentos: log }, { merge: true })
         .catch(e => toast("Erro no caixa: " + e.message));
       vendaId = existente.id;
     } else {
@@ -1250,8 +1250,8 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       setDoc(ref, {
         origem: orc ? "orcamento" : "producao", orcamentoId: p.orcamentoId || null,
         cliente: p.cliente || "Cliente", itens, total, custoTotal, valorCatalogo: valorCatalogo(p.itens),
-        data: hoje(), criadoEm: Date.now(), recebido: total, formaPag: forma,
-        pagamentos: [{ valor: total, recebidoAte: total, forma, data: hoje() }]
+        data: hoje(), criadoEm: Date.now(), recebido: recebidoFinal, formaPag: forma,
+        pagamentos: [{ valor: recebidoFinal, recebidoAte: recebidoFinal, forma, data: hoje() }]
       }).catch(e => toast("Erro no caixa: " + e.message));
       if (orc) {
         setDoc(doc(db, "orcamentos", orc.id), { status: "vendido", vendaId }, { merge: true })
@@ -1364,7 +1364,6 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const total = num(v.total);
     let valor = num($("pg-recebido").value);
     if (valor < 0) valor = 0;
-    if (valor > total) { toast("O valor recebido não pode ser maior que o total."); return; }
     const anterior = recebidoDe(v);
     const log = Array.isArray(v.pagamentos) ? v.pagamentos.slice() : [];
     if (round2(valor) !== round2(anterior)) {
@@ -1425,7 +1424,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   // ---------- PAGAMENTOS PENDENTES (no fim do Fluxo de Caixa) ----------
   const FORMAS = ["Pix", "Dinheiro", "Cartão", "Transferência", "Boleto", "Outro"];
   function valorCaixa(v) {
-    return recebidoDe(v) >= num(v.total) - 0.001 ? num(v.total) : 0;
+    return recebidoDe(v) >= num(v.total) - 0.001 ? recebidoDe(v) : 0;
   }
   function valorCatalogo(itens) {
     let total = 0, achou = false;
@@ -1451,7 +1450,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
           <label style="margin:0">Valor final da venda (R$)<input type="text" inputmode="decimal" data-val value="${paraCampo(total)}"></label>
           <label style="margin:0">Já pago (R$)<input type="text" inputmode="decimal" data-pago value="${paraCampo(pago)}"></label>
           <label style="margin:0">Forma de pagamento<select data-forma-pend>${FORMAS.map(f => `<option ${f === forma ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-          <div class="mini" style="align-self:end">Falta receber: <b>${brl(falta)}</b></div>
+          <div class="mini" style="align-self:end">Falta receber: <b>${brl(falta)}</b>${pago > total ? `<br><b class="entrada">Recebido ${brl(pago)}: ${brl(pago - total)} a mais</b>` : ""}</div>
         </div>
         <div class="acoes" style="justify-content:flex-start">
           <button class="sec" data-salvar-pend>Salvar valores</button>
@@ -1493,7 +1492,6 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const kind = card.dataset.kind, id = card.dataset.id;
     const { val, pago, forma } = lerPend(card);
     if (val <= 0) { toast("Informe o valor combinado."); return; }
-    if (pago > val) { toast("O valor pago não pode ser maior que o valor combinado."); return; }
     if (kind === "prod") {
       setDoc(doc(db, "producao", id), { valorCombinado: round2(val), pagoParcial: round2(pago), formaPag: forma }, { merge: true })
         .catch(e => toast("Erro: " + e.message));
@@ -1522,8 +1520,9 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       if (!v) return;
       if (round2(val) !== round2(num(v.total))) { toast("Clique em Salvar valores antes de marcar como pago."); return; }
       const log = (v.pagamentos || []).slice();
-      log.push({ valor: round2(num(v.total) - recebidoDe(v)), recebidoAte: round2(num(v.total)), forma, data: hoje() });
-      setDoc(doc(db, "vendas", id), { recebido: round2(num(v.total)), formaPag: forma, pagamentos: log }, { merge: true })
+      const recebidoFinal = round2(Math.max(num(v.total), recebidoDe(v)));
+      log.push({ valor: round2(recebidoFinal - recebidoDe(v)), recebidoAte: recebidoFinal, forma, data: hoje() });
+      setDoc(doc(db, "vendas", id), { recebido: recebidoFinal, formaPag: forma, pagamentos: log }, { merge: true })
         .catch(e => toast("Erro: " + e.message));
       toast("Pago total. Venda enviada para o Histórico.");
     }
@@ -1537,7 +1536,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     box.innerHTML = pagas.length ? pagas.map(v => {
       const ultimo = (v.pagamentos || []).slice(-1)[0];
       const nome = v.cliente || (v.itens || []).map(i => i.nome).join(", ") || v.pecaNome || "Venda";
-      return `<div class="item"><div><b>${esc(nome)}</b><small>${dataBR(v.data)} · ${esc(v.formaPag || (ultimo && ultimo.forma) || "")}</small>${v.valorCatalogo !== undefined ? "<br>" + marcadorValor(num(v.total), v.valorCatalogo) : ""}</div><b class="entrada">${brl(v.total)}</b></div>`;
+      return `<div class="item"><div><b>${esc(nome)}</b><small>${dataBR(v.data)} · ${esc(v.formaPag || (ultimo && ultimo.forma) || "")}</small>${v.valorCatalogo !== undefined ? "<br>" + marcadorValor(num(v.total), v.valorCatalogo) : ""}${recebidoDe(v) > num(v.total) ? "<br>Recebido " + brl(recebidoDe(v)) + " (" + brl(recebidoDe(v) - num(v.total)) + " a mais)" : ""}</div><b class="entrada">${brl(v.total)}</b></div>`;
     }).join("") : '<p class="vazio">Nenhuma venda paga ainda.</p>';
   }
 
@@ -1838,7 +1837,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
 
     const vendasP = vendas.filter(v => String(v.data || "") >= ini && String(v.data || "") <= fim);
     const finalizados = producao.filter(p => p.status === "finalizado" && p.finalizadoEm >= tIni && p.finalizadoEm <= tFim);
-    const faturamento = vendasP.reduce((s, v) => s + num(v.total), 0);
+    const faturamento = vendasP.reduce((s, v) => s + valorCaixa(v), 0);
     const custoMat = finalizados.reduce((s, p) => s + num(p.custoMaterial), 0);
     const custoEn = finalizados.reduce((s, p) => s + num(p.energiaCusto), 0);
     const custoMaq = finalizados.reduce((s, p) => s + num(p.maquinaCusto), 0);
@@ -1851,7 +1850,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const acabando = filamentos.filter(alertaFilamento).length;
 
     $("d-cards").innerHTML = `
-      <div class="card"><div class="mini">Faturamento</div><div class="numero entrada">${brl(faturamento)}</div></div>
+      <div class="card"><div class="mini">Faturamento (recebido)</div><div class="numero entrada">${brl(faturamento)}</div></div>
       <div class="card"><div class="mini">Custo de material</div><div class="numero">${brl(custoMat)}</div></div>
       <div class="card"><div class="mini">Custo de energia</div><div class="numero">${brl(custoEn)}</div></div>
       <div class="card"><div class="mini">Hora da máquina</div><div class="numero">${brl(custoMaq)}</div></div>
@@ -1859,7 +1858,6 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       <div class="card"><div class="mini">Custos extras</div><div class="numero">${brl(custoExt)}</div></div>
       <div class="card"><div class="mini">Lucro estimado</div><div class="numero ${lucro < 0 ? "saida" : "entrada"}">${brl(lucro)}</div><div class="mini">faturamento menos todos os custos de produção</div></div>
       <div class="card"><div class="mini">Peças produzidas</div><div class="numero">${pecasFeitas}</div></div>
-      <div class="card"><div class="mini">Recebido no período</div><div class="numero entrada">${brl(vendasP.reduce((s, v) => s + valorCaixa(v), 0))}</div></div>
       <div class="card"><div class="mini">A receber no período</div><div class="numero ${vendasP.some(v => recebidoDe(v) < num(v.total)) ? "saida" : ""}">${brl(vendasP.reduce((s, v) => s + Math.max(0, num(v.total) - recebidoDe(v)), 0))}</div></div>
       <div class="card"><div class="mini">Vendas no período</div><div class="numero">${vendasP.length}</div><div class="mini">ticket médio ${brl(ticket)}</div></div>
       <div class="card"><div class="mini">Filamentos acabando</div><div class="numero ${acabando ? "saida" : ""}">${acabando}</div></div>`;
