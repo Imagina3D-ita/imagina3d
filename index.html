@@ -382,9 +382,9 @@
   <div class="card" style="max-width:420px;width:90%;margin:0">
     <h2>Finalizar peça</h2>
     <p id="mf-info" class="mini"></p>
-    <label>Filamento usado<select id="mf-fil"></select></label>
-    <label>Gramas usadas<input id="mf-g" inputmode="decimal"></label>
-    <label>Custo do material (R$, para filamento genérico)<input id="mf-custo" inputmode="decimal" placeholder="deixe em branco para estimar"></label>
+    <div id="mf-linhas"></div>
+    <button id="mf-add" class="sec">+ Adicionar filamento</button>
+    <p id="mf-total" class="mini"></p>
     <button id="mf-ok" class="verde">Finalizar</button>
     <button id="mf-cancel" class="sec">Cancelar</button>
   </div>
@@ -1759,24 +1759,53 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   function pedirFinalizacao(item, calc) {
     return new Promise(resolve => {
       const ativos = filamentos.slice().sort((a, b) => nomeFilamento(a).localeCompare(nomeFilamento(b), "pt-BR"));
-      $("mf-fil").innerHTML = '<option value="__generico__">Filamento genérico (restos, sem medida)</option>' +
-        ativos.map(f => `<option value="${f.id}">${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
-      $("mf-fil").value = "__generico__";
-      $("mf-custo").value = "";
-      $("mf-g").value = paraCampo(Math.round(calc.gramas * 10) / 10);
+      const opcoes = sel => `<option value="__generico__" ${sel === "__generico__" ? "selected" : ""}>Filamento genérico (restos, sem medida)</option>` +
+        ativos.map(f => `<option value="${f.id}" ${f.id === sel ? "selected" : ""}>${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
+      const linha = (sel, gramas, custo) => `
+        <div class="linha mf-linha" style="margin-bottom:8px;flex-wrap:nowrap;gap:6px">
+          <select data-mf-fil style="flex:2;margin:0;min-width:0">${opcoes(sel)}</select>
+          <input data-mf-g type="text" inputmode="decimal" placeholder="gramas" value="${gramas}" style="flex:1;margin:0;min-width:0;width:80px">
+          <input data-mf-custo type="text" inputmode="decimal" placeholder="custo R$" value="${custo}" style="flex:1;margin:0;min-width:0;width:90px">
+          <button class="perigo" data-mf-rem type="button" style="margin:0;padding:8px 10px">×</button>
+        </div>`;
+      const atualizarTotal = () => {
+        const g = [...document.querySelectorAll("[data-mf-g]")].reduce((s, el) => s + num(el.value), 0);
+        $("mf-total").textContent = `Total de material gasto: ${Math.round(g * 10) / 10} g. Os custos em branco são estimados pelo cadastro da peça.`;
+      };
+      $("mf-linhas").innerHTML = linha("__generico__", paraCampo(Math.round(calc.gramas * 10) / 10), "");
       $("mf-info").innerHTML = `${esc(item.cliente)}: ${calc.unidades} unidade(s). Energia estimada: <b>${brl(calc.energia)}</b>.`;
+      atualizarTotal();
       $("modal-final").classList.remove("hidden");
+      $("mf-linhas").oninput = atualizarTotal;
+      $("mf-linhas").onclick = e => {
+        if (e.target.hasAttribute("data-mf-rem")) { e.target.closest(".mf-linha").remove(); atualizarTotal(); }
+      };
+      $("mf-add").onclick = () => {
+        $("mf-linhas").insertAdjacentHTML("beforeend", linha("__generico__", "", ""));
+        atualizarTotal();
+      };
       const fechar = valor => {
         $("modal-final").classList.add("hidden");
         $("mf-ok").onclick = null;
         $("mf-cancel").onclick = null;
+        $("mf-add").onclick = null;
+        $("mf-linhas").oninput = null;
+        $("mf-linhas").onclick = null;
         resolve(valor);
       };
       $("mf-cancel").onclick = () => fechar(null);
       $("mf-ok").onclick = () => {
-        const v = $("mf-fil").value;
-        const generico = v === "__generico__" || !v;
-        fechar({ filamentoId: generico ? null : v, generico, gramas: num($("mf-g").value), custoGenerico: num($("mf-custo").value) });
+        const usos = [...document.querySelectorAll(".mf-linha")].map(el => {
+          const v = el.querySelector("[data-mf-fil]").value;
+          const generico = v === "__generico__";
+          return {
+            filamentoId: generico ? null : v,
+            generico,
+            gramas: num(el.querySelector("[data-mf-g]").value),
+            custoGenerico: num(el.querySelector("[data-mf-custo]").value)
+          };
+        }).filter(u => u.gramas > 0);
+        fechar({ usos });
       };
     });
   }
@@ -1786,30 +1815,41 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const calc = estimarProducao(item);
     const escolha = await pedirFinalizacao(item, calc);
     if (!escolha) return;
-    const f = filamentos.find(x => x.id === escolha.filamentoId);
-    const custoMaterial = f ? (num(f.custoKg) / 1000) * escolha.gramas : (escolha.custoGenerico > 0 ? escolha.custoGenerico : calc.custoMaterial);
+    const usos = escolha.usos;
+    const totalG = usos.reduce((s, u) => s + u.gramas, 0);
+    let custoMaterial = 0;
+    const detalhes = usos.map(u => {
+      const f = u.filamentoId ? filamentos.find(x => x.id === u.filamentoId) : null;
+      let custo;
+      if (f) custo = (num(f.custoKg) / 1000) * u.gramas;
+      else if (u.custoGenerico > 0) custo = u.custoGenerico;
+      else custo = totalG > 0 ? calc.custoMaterial * u.gramas / totalG : 0;
+      custoMaterial += custo;
+      return { f, filamentoId: f ? f.id : null, nome: f ? nomeFilamento(f) : "Genérico (restos)", gramas: round2(u.gramas), custo: round2(custo) };
+    });
     setDoc(doc(db, "producao", id), {
       status: "finalizado", finalizadoEm: Date.now(),
-      filamentoId: f ? f.id : null, filamentoNome: f ? nomeFilamento(f) : (escolha.generico ? "Genérico (restos)" : ""),
-      gramasUsadas: round2(escolha.gramas), energiaCusto: round2(calc.energia),
+      usos: detalhes.map(d => ({ filamentoId: d.filamentoId, nome: d.nome, gramas: d.gramas, custo: d.custo })),
+      filamentoId: detalhes.length ? detalhes[0].filamentoId : null,
+      filamentoNome: detalhes.map(d => d.nome).join(" + "),
+      gramasUsadas: round2(totalG), energiaCusto: round2(calc.energia),
       custoMaterial: round2(custoMaterial), unidades: calc.unidades,
       maquinaCusto: round2(calc.maquina), maoCusto: round2(calc.mao), extrasCusto: round2(calc.extras)
     }, { merge: true }).catch(e => toast("Erro: " + e.message));
-    if (f && escolha.gramas > 0) {
-      const novo = round2(Math.max(0, num(f.estoqueG) - escolha.gramas));
-      setDoc(doc(db, "filamentos", f.id), { estoqueG: novo }, { merge: true })
+    const acabando = [];
+    detalhes.forEach(d => {
+      if (!d.f || d.gramas <= 0) return;
+      const novo = round2(Math.max(0, num(d.f.estoqueG) - d.gramas));
+      setDoc(doc(db, "filamentos", d.f.id), { estoqueG: novo }, { merge: true })
         .catch(e => toast("Erro no estoque: " + e.message));
-      if (alertaFilamento({ ...f, estoqueG: novo })) {
-        toast(`Atenção: ${nomeFilamento(f)} está acabando (${novo} g).`);
-      }
-    } else {
-      toast("Finalizado. A próxima peça agora é a da vez.");
-    }
+      if (alertaFilamento({ ...d.f, estoqueG: novo })) acabando.push(`${nomeFilamento(d.f)} (${novo} g)`);
+    });
+    if (acabando.length) toast("Atenção, acabando: " + acabando.join(" · "));
+    else toast("Finalizado. A próxima peça agora é a da vez.");
     if (comPagamento) registrarVendaDaProducao(item, item.formaPag || "Pix");
     renumerar(filaAtiva().filter(p => p.id !== id));
   }
 
-  // ---------- DASHBOARD COM PERÍODO ----------
   function intervaloDash() {
     const hojeISO = hoje();
     const diasAtras = n => {
