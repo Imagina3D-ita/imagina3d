@@ -261,6 +261,11 @@
 
     <!-- ESTOQUE DE FILAMENTO -->
     <section id="aba-estoque" class="hidden">
+      <div class="linha" style="margin-bottom:12px">
+        <button data-sub="filamentos" class="verde" style="flex:1">Filamentos</button>
+        <button data-sub="pecas" class="sec" style="flex:1">Peças prontas</button>
+      </div>
+      <div id="sub-filamentos">
       <div class="card">
         <h2 id="e-titulo">Cadastrar filamento</h2>
         <div class="grid">
@@ -279,6 +284,14 @@
       <div class="card">
         <h2>Estoque de filamento</h2>
         <div id="e-lista"></div>
+      </div>
+      </div>
+      <div id="sub-pecas" class="hidden">
+        <div class="card">
+          <h2>Peças prontas em estoque</h2>
+          <p class="mini">Peças já produzidas que ficaram guardadas. A venda do estoque entra em Pagamentos pendentes.</p>
+          <div id="pe-lista"></div>
+        </div>
       </div>
     </section>
 
@@ -1107,7 +1120,13 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   $("btn-sair").onclick = () => { if (confirm("Sair do sistema?")) signOut(auth); };
 
   // ---------- ABAS ----------
+  function showSubEstoque(nome) {
+    $("sub-filamentos").classList.toggle("hidden", nome !== "filamentos");
+    $("sub-pecas").classList.toggle("hidden", nome !== "pecas");
+    document.querySelectorAll("[data-sub]").forEach(b => b.className = b.dataset.sub === nome ? "verde" : "sec");
+  }
   function showAba(nome) {
+    if (nome === "estoque") showSubEstoque("filamentos");
     document.querySelectorAll("nav button").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
     ["precificacao", "orcamento", "pecas", "producao", "estoque", "fluxo", "dashboard", "historico"].forEach(a => {
       $("aba-" + a).classList.toggle("hidden", a !== nome);
@@ -2235,7 +2254,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     if (t.hasAttribute("data-salvar-pend")) salvarPendente(card);
     if (t.hasAttribute("data-pago-total")) pagoTotalPendente(card);
   });
-  $("aba-estoque").insertAdjacentHTML("beforeend", '<div class="card"><h2>Peças prontas em estoque</h2><p class="mini">Peças já produzidas que ficaram guardadas. A venda do estoque entra em Pagamentos pendentes.</p><div id="pe-lista"></div></div>');
+  document.querySelectorAll("[data-sub]").forEach(b => b.onclick = () => showSubEstoque(b.dataset.sub));
   $("pe-lista").addEventListener("click", e => {
     const d = e.target.dataset;
     const item = estoquePecas.find(x => x.id === (d.peEnt || d.peBaixa || d.peVender));
