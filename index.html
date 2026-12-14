@@ -1231,6 +1231,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
           </div>
         </div>
         <div style="margin:6px 0">${(p.itens || []).map(i => `<div>${esc(i.qtd)}x ${esc(i.nome)}</div>`).join("")}</div>
+        ${blocoCores(p)}
         ${linhaOrcamento(p)}
         ${bloco}
         <div class="acoes" style="justify-content:flex-start">${botoes.join("")}</div>
@@ -1375,6 +1376,48 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
           <button class="azul" data-pe-vender="${e.id}">Vender</button>
         </div></div>
       </div>`).join("") : '<p class="vazio">Nenhuma peça pronta em estoque.</p>';
+  }
+
+  // ---------- CORES PREVISTAS DO PEDIDO ----------
+  function corPadrao() {
+    const b = filamentos.find(f => normalizar(nomeFilamento(f)).split(" ").includes("branco"));
+    return b ? b.id : "__generico__";
+  }
+  function coresDoPedido(p) {
+    return p.coresPrevistas && p.coresPrevistas.length ? p.coresPrevistas.slice() : [corPadrao()];
+  }
+  function opcoesCor(sel) {
+    return `<option value="__generico__" ${sel === "__generico__" ? "selected" : ""}>Genérico (restos)</option>` +
+      filamentos.slice().sort((a, b) => nomeFilamento(a).localeCompare(nomeFilamento(b), "pt-BR"))
+        .map(f => `<option value="${f.id}" ${f.id === sel ? "selected" : ""}>${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
+  }
+  function blocoCores(p) {
+    const cores = coresDoPedido(p);
+    return `<div class="mini" style="margin:6px 0">Cores previstas para esta peça:</div>` + cores.map((c, i) => `
+      <div class="linha" style="gap:6px;flex-wrap:nowrap;margin-bottom:6px">
+        <select data-cor-sel="${p.id}" data-cor-idx="${i}" style="flex:1;margin:0;min-width:0">${opcoesCor(c)}</select>
+        <button class="verde" data-cor-mais="${p.id}" type="button" style="margin:0;padding:6px 10px">+</button>
+        ${cores.length > 1 ? `<button class="perigo" data-cor-rem="${p.id}" data-cor-idx="${i}" type="button" style="margin:0;padding:6px 10px">×</button>` : ""}
+      </div>`).join("");
+  }
+  function salvarCores(id, cores) {
+    setDoc(doc(db, "producao", id), { coresPrevistas: cores }, { merge: true })
+      .catch(e => toast("Erro ao salvar cores: " + e.message));
+  }
+  function salvarCorSel(el) {
+    const p = producao.find(x => x.id === el.dataset.corSel);
+    if (!p) return;
+    const cores = coresDoPedido(p);
+    cores[Number(el.dataset.corIdx)] = el.value;
+    salvarCores(p.id, cores);
+  }
+  function mudarCores(id, acao, idx) {
+    const p = producao.find(x => x.id === id);
+    if (!p) return;
+    const cores = coresDoPedido(p);
+    if (acao === "add") cores.push("__generico__");
+    if (acao === "rem" && cores.length > 1) cores.splice(idx, 1);
+    salvarCores(id, cores);
   }
 
   // ---------- PEÇA AVULSA (sem cadastro) ----------
@@ -1856,8 +1899,8 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
         const g = [...document.querySelectorAll("[data-mf-g]")].reduce((s, el) => s + num(el.value), 0);
         $("mf-total").textContent = `Total de material gasto: ${Math.round(g * 10) / 10} g. Os custos em branco são estimados pelo cadastro da peça.`;
       };
-      const filBranco = filamentos.find(f => normalizar(nomeFilamento(f)).split(" ").includes("branco"));
-      $("mf-linhas").innerHTML = linha(filBranco ? filBranco.id : "__generico__", paraCampo(Math.round(calc.gramas * 10) / 10), "");
+      const coresPed = coresDoPedido(item);
+      $("mf-linhas").innerHTML = coresPed.map((c, i) => linha(c, i === 0 ? paraCampo(Math.round(calc.gramas * 10) / 10) : "", "")).join("");
       const pedidoDeEstoque = (item.cliente || "") === "Produção de estoque";
       $("mf-estoque").innerHTML = `<p class="mini" style="margin-top:8px"><b>Peças para o estoque</b>: quantas unidades ficam prontas em estoque (não vão para o cliente)?</p>` +
         (item.itens || []).map((i, idx) => `<label>${esc(i.nome)} (produzidas: ${num(i.qtd) || 1})<input type="text" inputmode="numeric" data-est-qtd="${idx}" value="${pedidoDeEstoque ? (num(i.qtd) || 1) : 0}"></label>`).join("");
@@ -2209,6 +2252,8 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     else if (d.enviarPag) mudarStatusProd(d.enviarPag, "pagamento");
     else if (d.marcarPago) finalizarItem(d.marcarPago, true);
     else if (d.salvarParc) salvarParcialProd(d.salvarParc);
+    else if (d.corMais) mudarCores(d.corMais, "add");
+    else if (d.corRem) mudarCores(d.corRem, "rem", Number(d.corIdx));
     else if (d.verOrc) abrirOrcamento(d.verOrc);
     else if (d.remFila) removerDaFila(d.remFila);
   });
@@ -2275,6 +2320,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       venderDoEstoque(item.id);
     }
   });
+  $("p-fila").addEventListener("change", e => { if (e.target.dataset.corSel !== undefined) salvarCorSel(e.target); });
   $("e-material").innerHTML = MATERIAIS.map(m => `<option>${m}</option>`).join("");
   $("d-de").value = hoje();
   $("d-ate").value = hoje();
