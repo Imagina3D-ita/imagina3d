@@ -1391,14 +1391,22 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       filamentos.slice().sort((a, b) => nomeFilamento(a).localeCompare(nomeFilamento(b), "pt-BR"))
         .map(f => `<option value="${f.id}" ${f.id === sel ? "selected" : ""}>${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
   }
+  function partesCor(c) {
+    const gen = c === "__generico__" || String(c).startsWith("gen:");
+    return { sel: gen ? "__generico__" : c, texto: String(c).startsWith("gen:") ? String(c).slice(4) : "" };
+  }
   function blocoCores(p) {
     const cores = coresDoPedido(p);
-    return `<div class="mini" style="margin:6px 0">Cores previstas para esta peça:</div>` + cores.map((c, i) => `
+    return `<div class="mini" style="margin:6px 0">Cores previstas para esta peça:</div>` + cores.map((c, i) => {
+      const pc = partesCor(c);
+      return `
       <div class="linha" style="gap:6px;flex-wrap:nowrap;margin-bottom:6px">
-        <select data-cor-sel="${p.id}" data-cor-idx="${i}" style="flex:1;margin:0;min-width:0">${opcoesCor(c)}</select>
+        <select data-cor-sel="${p.id}" data-cor-idx="${i}" style="flex:1;margin:0;min-width:0">${opcoesCor(pc.sel)}</select>
+        <input data-cor-texto="${p.id}" data-cor-idx="${i}" type="text" placeholder="nome da cor (ex: preto)" value="${esc(pc.texto)}" style="flex:1;margin:0;min-width:0;${pc.sel === "__generico__" ? "" : "display:none"}">
         <button class="verde" data-cor-mais="${p.id}" type="button" style="margin:0;padding:6px 10px">+</button>
         ${cores.length > 1 ? `<button class="perigo" data-cor-rem="${p.id}" data-cor-idx="${i}" type="button" style="margin:0;padding:6px 10px">×</button>` : ""}
-      </div>`).join("");
+      </div>`;
+    }).join("");
   }
   function salvarCores(id, cores) {
     setDoc(doc(db, "producao", id), { coresPrevistas: cores }, { merge: true })
@@ -1408,7 +1416,21 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     const p = producao.find(x => x.id === el.dataset.corSel);
     if (!p) return;
     const cores = coresDoPedido(p);
-    cores[Number(el.dataset.corIdx)] = el.value;
+    const idx = Number(el.dataset.corIdx);
+    if (el.value === "__generico__") {
+      const texto = partesCor(cores[idx]).texto;
+      cores[idx] = texto ? "gen:" + texto : "__generico__";
+    } else {
+      cores[idx] = el.value;
+    }
+    salvarCores(p.id, cores);
+  }
+  function salvarCorTexto(el) {
+    const p = producao.find(x => x.id === el.dataset.corTexto);
+    if (!p) return;
+    const cores = coresDoPedido(p);
+    const texto = el.value.trim();
+    cores[Number(el.dataset.corIdx)] = texto ? "gen:" + texto : "__generico__";
     salvarCores(p.id, cores);
   }
   function mudarCores(id, acao, idx) {
@@ -1887,10 +1909,11 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       const ativos = filamentos.slice().sort((a, b) => nomeFilamento(a).localeCompare(nomeFilamento(b), "pt-BR"));
       const opcoes = sel => `<option value="__generico__" ${sel === "__generico__" ? "selected" : ""}>Filamento genérico (restos, sem medida)</option>` +
         ativos.map(f => `<option value="${f.id}" ${f.id === sel ? "selected" : ""}>${esc(nomeFilamento(f))} — ${num(f.estoqueG)} g</option>`).join("");
-      const linha = (sel, gramas, custo) => `
+      const linha = (sel, gramas, custo, nomeCor = "") => `
         <div class="linha mf-linha" style="margin-bottom:8px;flex-wrap:nowrap;gap:6px">
           <select data-mf-fil style="flex:2;margin:0;min-width:0">${opcoes(sel)}</select>
           <input data-mf-g type="text" inputmode="decimal" placeholder="gramas" value="${gramas}" style="flex:1;margin:0;min-width:0;width:80px">
+          <input data-mf-cor type="text" placeholder="cor (ex: preto)" value="${esc(nomeCor)}" style="flex:1;margin:0;min-width:0;width:100px">
           <input data-mf-custo type="text" inputmode="decimal" placeholder="custo R$" value="${custo}" style="flex:1;margin:0;min-width:0;width:90px">
           <button class="verde" data-mf-mais type="button" title="Adicionar outra cor" style="margin:0;padding:8px 12px;font-size:18px;font-weight:700">+</button>
           <button class="perigo" data-mf-rem type="button" style="margin:0;padding:8px 10px">×</button>
@@ -1900,7 +1923,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
         $("mf-total").textContent = `Total de material gasto: ${Math.round(g * 10) / 10} g. Os custos em branco são estimados pelo cadastro da peça.`;
       };
       const coresPed = coresDoPedido(item);
-      $("mf-linhas").innerHTML = coresPed.map((c, i) => linha(c, i === 0 ? paraCampo(Math.round(calc.gramas * 10) / 10) : "", "")).join("");
+      $("mf-linhas").innerHTML = coresPed.map((c, i) => { const pc = partesCor(c); return linha(pc.sel, i === 0 ? paraCampo(Math.round(calc.gramas * 10) / 10) : "", "", pc.texto); }).join("");
       const pedidoDeEstoque = (item.cliente || "") === "Produção de estoque";
       $("mf-estoque").innerHTML = `<p class="mini" style="margin-top:8px"><b>Peças para o estoque</b>: quantas unidades ficam prontas em estoque (não vão para o cliente)?</p>` +
         (item.itens || []).map((i, idx) => `<label>${esc(i.nome)} (produzidas: ${num(i.qtd) || 1})<input type="text" inputmode="numeric" data-est-qtd="${idx}" value="${pedidoDeEstoque ? (num(i.qtd) || 1) : 0}"></label>`).join("");
@@ -1936,6 +1959,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
           return {
             filamentoId: generico ? null : v,
             generico,
+            nomeCor: el.querySelector("[data-mf-cor]").value.trim(),
             gramas: num(el.querySelector("[data-mf-g]").value),
             custoGenerico: num(el.querySelector("[data-mf-custo]").value)
           };
@@ -1964,7 +1988,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       else if (u.custoGenerico > 0) custo = u.custoGenerico;
       else custo = totalG > 0 ? calc.custoMaterial * u.gramas / totalG : 0;
       custoMaterial += custo;
-      return { f, filamentoId: f ? f.id : null, nome: f ? nomeFilamento(f) : "Genérico (restos)", gramas: round2(u.gramas), custo: round2(custo) };
+      return { f, filamentoId: f ? f.id : null, nome: f ? nomeFilamento(f) : (u.nomeCor ? "Genérico (" + u.nomeCor + ")" : "Genérico (restos)"), gramas: round2(u.gramas), custo: round2(custo) };
     });
     setDoc(doc(db, "producao", id), {
       status: "finalizado", finalizadoEm: Date.now(),
@@ -2320,7 +2344,10 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       venderDoEstoque(item.id);
     }
   });
-  $("p-fila").addEventListener("change", e => { if (e.target.dataset.corSel !== undefined) salvarCorSel(e.target); });
+  $("p-fila").addEventListener("change", e => {
+    if (e.target.dataset.corSel !== undefined) salvarCorSel(e.target);
+    if (e.target.dataset.corTexto !== undefined) salvarCorTexto(e.target);
+  });
   $("e-material").innerHTML = MATERIAIS.map(m => `<option>${m}</option>`).join("");
   $("d-de").value = hoje();
   $("d-ate").value = hoje();
