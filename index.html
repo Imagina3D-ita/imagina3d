@@ -138,6 +138,30 @@
     <section id="aba-orcamento" class="hidden">
       <div class="duas">
         <div>
+          <div class="card" id="arq-card">
+            <h2>Orçamento a partir de arquivo (STL ou 3MF)</h2>
+            <input id="arq-file" type="file" accept=".stl,.3mf">
+            <p id="arq-info" class="mini"></p>
+            <div class="grid">
+              <label>Nome da peça<input id="arq-nome"></label>
+              <label>Preenchimento estimado (%) (só STL)<input id="arq-fat" inputmode="decimal" value="25"></label>
+              <label>Peso (g)<input id="arq-g" inputmode="decimal"></label>
+              <label>Tempo (horas)<input id="arq-h" inputmode="decimal"></label>
+              <label>Tempo (minutos)<input id="arq-m" inputmode="decimal"></label>
+              <label>Filamento (R$ por kg)<input id="arq-kg" inputmode="decimal"></label>
+              <label>Perda/falha (%)<input id="arq-falha" inputmode="decimal"></label>
+              <label>Potência (W)<input id="arq-w" inputmode="decimal"></label>
+              <label>Energia (R$ por kWh)<input id="arq-kwh" inputmode="decimal"></label>
+              <label>Máquina (R$ por hora)<input id="arq-maq" inputmode="decimal"></label>
+              <label>Sua hora (R$ por hora)<input id="arq-hmo" inputmode="decimal"></label>
+              <label>Minutos de trabalho<input id="arq-mmo" inputmode="decimal"></label>
+              <label>Custos extras (R$)<input id="arq-ext" inputmode="decimal"></label>
+              <label>Lucro desejado (%)<input id="arq-mg" inputmode="decimal"></label>
+            </div>
+            <div class="resumo" id="arq-res"></div>
+            <button id="arq-add" class="verde">Adicionar ao orçamento</button>
+            <button id="arq-salvar" class="sec">Salvar peça no catálogo</button>
+          </div>
           <div class="card">
             <h2>Cliente</h2>
             <div class="grid">
@@ -1126,6 +1150,11 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     document.querySelectorAll("[data-sub]").forEach(b => b.className = b.dataset.sub === nome ? "verde" : "sec");
   }
   function showAba(nome) {
+    if (abaAtual === "orcamento" && nome !== "orcamento" && arq.dirty) {
+      if (confirm("Você tem uma peça do arquivo que ainda não foi salva no catálogo.\n\nOK = salvar a peça agora\nCancelar = sair sem salvar")) salvarPecaDoArquivo();
+      arq.dirty = false;
+    }
+    abaAtual = nome;
     if (nome === "estoque") showSubEstoque("filamentos");
     document.querySelectorAll("nav button").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
     ["precificacao", "orcamento", "pecas", "producao", "estoque", "fluxo", "dashboard", "historico"].forEach(a => {
@@ -1440,6 +1469,156 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     if (acao === "add") cores.push("__generico__");
     if (acao === "rem" && cores.length > 1) cores.splice(idx, 1);
     salvarCores(id, cores);
+  }
+
+  // ---------- ARQUIVO 3D (STL / 3MF) ----------
+  let arq = { fonte: null, nome: "", volumeCm3: 0, pesoSlicer: null, segSlicer: null, dirty: false };
+  let abaAtual = "precificacao";
+  function volumeTriangulos(tris) {
+    let v = 0;
+    tris.forEach(([a, b, c]) => {
+      v += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    });
+    return Math.abs(v);
+  }
+  function parseStl(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const dv = new DataView(buffer);
+    const n = buffer.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+    const tris = [];
+    const pareceAscii = new TextDecoder().decode(bytes.slice(0, 5)) === "solid" && buffer.byteLength !== 84 + n * 50;
+    if (pareceAscii) {
+      const txt = new TextDecoder().decode(bytes);
+      const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
+      let m, buf = [];
+      while ((m = re.exec(txt))) {
+        buf.push([+m[1], +m[2], +m[3]]);
+        if (buf.length === 3) { tris.push(buf); buf = []; }
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const o = 84 + i * 50;
+        const t = [];
+        for (let v = 0; v < 3; v++) {
+          const q = o + 12 + v * 12;
+          t.push([dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 8, true)]);
+        }
+        tris.push(t);
+      }
+    }
+    return volumeTriangulos(tris) / 1000;
+  }
+  async function inflar(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new TextDecoder().decode(await new Response(stream).arrayBuffer());
+  }
+  async function lerZip(buffer) {
+    const dv = new DataView(buffer);
+    let eocd = -1;
+    for (let i = buffer.byteLength - 22; i >= Math.max(0, buffer.byteLength - 65557); i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error("arquivo 3MF inválido");
+    const total = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder();
+    const arquivos = {};
+    for (let k = 0; k < total; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const metodo = dv.getUint16(p + 10, true);
+      const compSize = dv.getUint32(p + 20, true);
+      const nomeLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), comLen = dv.getUint16(p + 32, true);
+      const offLocal = dv.getUint32(p + 42, true);
+      const nome = dec.decode(new Uint8Array(buffer, p + 46, nomeLen));
+      p += 46 + nomeLen + extraLen + comLen;
+      if (nome === "3D/3dmodel.model" || nome === "Metadata/slice_info.config") {
+        const lNome = dv.getUint16(offLocal + 26, true), lExtra = dv.getUint16(offLocal + 28, true);
+        const ini = offLocal + 30 + lNome + lExtra;
+        const bytes = new Uint8Array(buffer, ini, compSize);
+        arquivos[nome] = metodo === 0 ? dec.decode(bytes) : await inflar(bytes);
+      }
+    }
+    return arquivos;
+  }
+  function parse3mf(arqs) {
+    let volume = 0;
+    const modelo = new DOMParser().parseFromString(arqs["3D/3dmodel.model"] || "", "text/xml");
+    Array.from(modelo.getElementsByTagName("mesh")).forEach(mesh => {
+      const verts = Array.from(mesh.getElementsByTagName("vertex")).map(v => [+v.getAttribute("x"), +v.getAttribute("y"), +v.getAttribute("z")]);
+      const tris = Array.from(mesh.getElementsByTagName("triangle"))
+        .map(t => [verts[+t.getAttribute("v1")], verts[+t.getAttribute("v2")], verts[+t.getAttribute("v3")]])
+        .filter(t => t.every(Boolean));
+      volume += volumeTriangulos(tris);
+    });
+    let peso = null, segundos = null;
+    if (arqs["Metadata/slice_info.config"]) {
+      const info = new DOMParser().parseFromString(arqs["Metadata/slice_info.config"], "text/xml");
+      const md = Array.from(info.getElementsByTagName("metadata"));
+      const w = md.find(m => m.getAttribute("key") === "weight");
+      const pr = md.find(m => m.getAttribute("key") === "prediction");
+      if (w) peso = +w.getAttribute("value");
+      if (pr) segundos = +pr.getAttribute("value");
+    }
+    return { volume: volume / 1000, peso, segundos };
+  }
+  function pesoEstimadoStl() {
+    const fat = num($("arq-fat").value) || 25;
+    return Math.round(arq.volumeCm3 * 1.24 * fat / 100 * 10) / 10;
+  }
+  function preencherArquivo() {
+    const g = arq.pesoSlicer !== null && arq.pesoSlicer !== undefined ? arq.pesoSlicer : pesoEstimadoStl();
+    const horas = arq.segSlicer ? arq.segSlicer / 3600 : g / 12;
+    const h = Math.floor(horas), m = Math.round((horas - h) * 60);
+    $("arq-g").value = paraCampo(g);
+    $("arq-h").value = h;
+    $("arq-m").value = m;
+    $("arq-kg").value = paraCampo(PADROES.filamentoKg);
+    $("arq-falha").value = paraCampo(PADROES.taxaFalha);
+    $("arq-w").value = paraCampo(PADROES.potenciaW);
+    $("arq-kwh").value = paraCampo(PADROES.valorKwh);
+    $("arq-maq").value = paraCampo(PADROES.horaMaquina);
+    $("arq-hmo").value = paraCampo(PADROES.valorHoraMO);
+    $("arq-mmo").value = paraCampo(PADROES.minutosMO);
+    $("arq-ext").value = paraCampo(PADROES.extras);
+    $("arq-mg").value = paraCampo(PADROES.margem);
+    $("arq-nome").value = arq.nome;
+    $("arq-info").textContent = `${arq.fonte}: volume de ${arq.volumeCm3.toFixed(1)} cm³. ` +
+      (arq.pesoSlicer !== null ? "Peso e tempo vieram do fatiador dentro do 3MF." : "Peso estimado pelo volume e tempo estimado: confira e ajuste.");
+    arqResumo();
+  }
+  function lerArqForm() {
+    return {
+      nome: $("arq-nome").value.trim() || arq.nome,
+      pesoG: num($("arq-g").value), filamentoKg: num($("arq-kg").value),
+      tempoHoras: num($("arq-h").value), tempoMinutos: num($("arq-m").value),
+      taxaFalha: num($("arq-falha").value), potenciaW: num($("arq-w").value),
+      valorKwh: num($("arq-kwh").value), horaMaquina: num($("arq-maq").value),
+      valorHoraMO: num($("arq-hmo").value), minutosMO: num($("arq-mmo").value),
+      extras: num($("arq-ext").value), margem: num($("arq-mg").value)
+    };
+  }
+  function arqResumo() {
+    const p = lerArqForm();
+    const c = calcularPeca(p);
+    $("arq-res").innerHTML = `Custo: <b>${brl(c.custo)}</b> · Preço sugerido: <b class="entrada">${brl(c.venda)}</b>`;
+    return { p, c };
+  }
+  function arqAdicionarOrcamento() {
+    const { p, c } = arqResumo();
+    rascunho.itens.push({ nome: p.nome, qtd: 1, preco: round2(c.venda) });
+    salvarRascunho();
+    renderItens();
+    atualizarOrcamentoUI();
+    toast("Peça adicionada ao orçamento.");
+  }
+  function salvarPecaDoArquivo() {
+    const { p, c } = arqResumo();
+    if (!p.nome) { toast("Digite o nome da peça."); return; }
+    setDoc(doc(collection(db, "pecas")), {
+      ...p, custo: round2(c.custo), precoVenda: round2(c.venda), atualizadoEm: Date.now()
+    }).catch(e => toast("Erro ao salvar: " + e.message));
+    arq.dirty = false;
+    toast("Peça salva no catálogo.");
   }
 
   // ---------- PEÇA AVULSA (sem cadastro) ----------
@@ -2288,6 +2467,37 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     if (o) enviarParaFila(o);
   });
   $("av-salvar").onclick = adicionarAvulsa;
+  $("arq-file").addEventListener("change", async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const buf = await f.arrayBuffer();
+      const nome = f.name.replace(/\.(stl|3mf)$/i, "");
+      if (/\.3mf$/i.test(f.name)) {
+        const info = parse3mf(await lerZip(buf));
+        arq = { fonte: "3MF", nome, volumeCm3: info.volume, pesoSlicer: info.peso, segSlicer: info.segundos, dirty: false };
+      } else {
+        arq = { fonte: "STL", nome, volumeCm3: parseStl(buf), pesoSlicer: null, segSlicer: null, dirty: false };
+      }
+      preencherArquivo();
+      arq.dirty = true;
+      toast("Arquivo lido. Confira os campos.");
+    } catch (err) {
+      toast("Não consegui ler o arquivo: " + err.message);
+    }
+    e.target.value = "";
+  });
+  $("arq-fat").addEventListener("input", () => {
+    if (arq.fonte === "STL") { $("arq-g").value = paraCampo(pesoEstimadoStl()); arq.dirty = true; arqResumo(); }
+  });
+  document.querySelectorAll("#arq-card input:not([type=file])").forEach(i => {
+    i.addEventListener("input", () => { if (arq.fonte) arq.dirty = true; arqResumo(); });
+  });
+  $("arq-add").onclick = arqAdicionarOrcamento;
+  $("arq-salvar").onclick = salvarPecaDoArquivo;
+  window.addEventListener("beforeunload", e => {
+    if (arq.dirty) { e.preventDefault(); e.returnValue = ""; }
+  });
   $("pg-ok").onclick = salvarPagamento;
   $("pg-cancel").onclick = fecharPagamento;
   $("e-corNome").addEventListener("input", () => {
