@@ -514,7 +514,7 @@
   const PADROES = {
     pesoG: "", filamentoKg: 120, tempoHoras: "", tempoMinutos: "", taxaFalha: 5,
     potenciaW: 200, valorKwh: 1.2, horaMaquina: 1.5, valorHoraMO: 0,
-    minutosMO: 0, extras: 0, margem: 80
+    minutosMO: 0, extras: 0, margem: 90
   };
 
   // ---------- CÁLCULO DA PEÇA ----------
@@ -1566,12 +1566,12 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   }
   function pesoEstimadoStl() {
     const fat = num($("arq-fat").value) || 25;
-    return Math.round(arq.volumeCm3 * 1.24 * fat / 100 * 10) / 10;
+    return Math.ceil(arq.volumeCm3 * 1.24 * fat / 100);
   }
   function preencherArquivo() {
-    const g = arq.pesoSlicer !== null && arq.pesoSlicer !== undefined ? arq.pesoSlicer : pesoEstimadoStl();
-    const horas = arq.segSlicer ? arq.segSlicer / 3600 : g / 12;
-    const h = Math.floor(horas), m = Math.round((horas - h) * 60);
+    const g = Math.ceil(arq.pesoSlicer !== null && arq.pesoSlicer !== undefined ? arq.pesoSlicer : pesoEstimadoStl());
+    const minutos = arq.segSlicer ? Math.ceil(arq.segSlicer / 60) : Math.ceil(g / 12 * 60);
+    const h = Math.floor(minutos / 60), m = minutos % 60;
     $("arq-g").value = paraCampo(g);
     $("arq-h").value = h;
     $("arq-m").value = m;
@@ -1586,7 +1586,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     $("arq-mg").value = paraCampo(PADROES.margem);
     $("arq-nome").value = arq.nome;
     $("arq-info").textContent = `${arq.fonte}: volume de ${arq.volumeCm3.toFixed(1)} cm³. ` +
-      (arq.pesoSlicer !== null ? "Peso e tempo vieram do fatiador dentro do 3MF." : "Peso estimado pelo volume e tempo estimado: confira e ajuste.");
+      (arq.pesoSlicer !== null ? "Peso e tempo vieram do fatiador dentro do 3MF (arredondados para cima)." : "Este 3MF não tem os dados do fatiador: peso e tempo são estimativas. Para valores reais, fatie no Bambu Studio/Orca e exporte o 3MF depois de fatiar. Preenchimento de 20 a 25% costuma ficar perto do real.");
     arqResumo();
   }
   function lerArqForm() {
@@ -2497,6 +2497,15 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
   document.querySelectorAll("#arq-card input:not([type=file])").forEach(i => {
     i.addEventListener("input", () => { if (arq.fonte) arq.dirty = true; arqResumo(); });
   });
+  const arredondarCima = (id, minimo) => $(id).addEventListener("change", () => {
+    if ($(id).value.trim() === "") return;
+    $(id).value = paraCampo(Math.ceil(num($(id).value)));
+    $(id).dispatchEvent(new Event("input"));
+  });
+  arredondarCima("p-peso");
+  arredondarCima("p-minutos");
+  arredondarCima("arq-g");
+  arredondarCima("arq-m");
   $("arq-add").onclick = arqAdicionarOrcamento;
   $("arq-salvar").onclick = salvarPecaDoArquivo;
   window.addEventListener("beforeunload", e => {
