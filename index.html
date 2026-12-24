@@ -1531,7 +1531,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       const offLocal = dv.getUint32(p + 42, true);
       const nome = dec.decode(new Uint8Array(buffer, p + 46, nomeLen));
       p += 46 + nomeLen + extraLen + comLen;
-      if (nome === "3D/3dmodel.model" || nome === "Metadata/slice_info.config") {
+      if ((nome.startsWith("3D/") && nome.toLowerCase().endsWith(".model")) || nome === "Metadata/slice_info.config") {
         const lNome = dv.getUint16(offLocal + 26, true), lExtra = dv.getUint16(offLocal + 28, true);
         const ini = offLocal + 30 + lNome + lExtra;
         const bytes = new Uint8Array(buffer, ini, compSize);
@@ -1541,14 +1541,17 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
     return arquivos;
   }
   function parse3mf(arqs) {
-    let volume = 0;
-    const modelo = new DOMParser().parseFromString(arqs["3D/3dmodel.model"] || "", "text/xml");
-    Array.from(modelo.getElementsByTagName("mesh")).forEach(mesh => {
-      const verts = Array.from(mesh.getElementsByTagName("vertex")).map(v => [+v.getAttribute("x"), +v.getAttribute("y"), +v.getAttribute("z")]);
-      const tris = Array.from(mesh.getElementsByTagName("triangle"))
-        .map(t => [verts[+t.getAttribute("v1")], verts[+t.getAttribute("v2")], verts[+t.getAttribute("v3")]])
-        .filter(t => t.every(Boolean));
-      volume += volumeTriangulos(tris);
+    let volume = 0, triangulos = 0;
+    Object.keys(arqs).filter(k => k.startsWith("3D/") && k.toLowerCase().endsWith(".model")).forEach(k => {
+      const modelo = new DOMParser().parseFromString(arqs[k], "text/xml");
+      Array.from(modelo.getElementsByTagName("mesh")).forEach(mesh => {
+        const verts = Array.from(mesh.getElementsByTagName("vertex")).map(v => [+v.getAttribute("x"), +v.getAttribute("y"), +v.getAttribute("z")]);
+        const tris = Array.from(mesh.getElementsByTagName("triangle"))
+          .map(t => [verts[+t.getAttribute("v1")], verts[+t.getAttribute("v2")], verts[+t.getAttribute("v3")]])
+          .filter(t => t.every(Boolean));
+        triangulos += tris.length;
+        volume += volumeTriangulos(tris);
+      });
     });
     let peso = null, segundos = null;
     if (arqs["Metadata/slice_info.config"]) {
@@ -1559,7 +1562,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       if (w) peso = +w.getAttribute("value");
       if (pr) segundos = +pr.getAttribute("value");
     }
-    return { volume: volume / 1000, peso, segundos };
+    return { volume: volume / 1000, peso, segundos, triangulos };
   }
   function pesoEstimadoStl() {
     const fat = num($("arq-fat").value) || 25;
@@ -2475,6 +2478,7 @@ Para confirmar o pedido ou tirar dúvidas, estamos à disposição!${linhaFlerte
       const nome = f.name.replace(/\.(stl|3mf)$/i, "");
       if (/\.3mf$/i.test(f.name)) {
         const info = parse3mf(await lerZip(buf));
+        if (!info.triangulos) throw new Error("não encontrei a geometria do modelo dentro do 3MF. Exporte o arquivo de novo pelo fatiador ou use o STL");
         arq = { fonte: "3MF", nome, volumeCm3: info.volume, pesoSlicer: info.peso, segSlicer: info.segundos, dirty: false };
       } else {
         arq = { fonte: "STL", nome, volumeCm3: parseStl(buf), pesoSlicer: null, segSlicer: null, dirty: false };
